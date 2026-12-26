@@ -140,6 +140,17 @@
                     </form>
                 </div>
             <% } %>
+
+            <% if (ctx.canCreateRelations) { %>
+                <div class='mode-panel panel-relations' hidden>
+                    <div class='bar-row'>
+                        <span class='notice relations-notice'></span>
+                    </div>
+                    <div class='bar-row'>
+                        <button type='button' class='create-relations'>Create relations</button>
+                    </div>
+                </div>
+            <% } %>
         </div>
     <% } %>
 </div>

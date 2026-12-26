@@ -11,6 +11,9 @@ const template = views.getTemplate("posts-page");
 
 const SAFETIES = ["safe", "sketchy", "unsafe"];
 
+// Sets of this many posts or more are meant to be pools; only a reminder.
+const POOL_SIZE_HINT = 5;
+
 class PostsPageView extends events.EventTarget {
     constructor(ctx) {
         super();
@@ -42,6 +45,7 @@ class PostsPageView extends events.EventTarget {
         this._deleteConfirming = false;
         this._poolPhase = "naming";
         this._poolOrder = [];
+        this._relationsBusy = false;
 
         this._selectionControl = null;
         if (ctx.canSelect && this._postListNode) {
@@ -135,6 +139,8 @@ class PostsPageView extends events.EventTarget {
         bind(".start-pool-order", () => this._enterPoolOrdering());
         bind(".cancel-pool-order", () => this._leavePoolOrdering());
         bind(".swap-pool-order", () => this._swapPoolOrder());
+
+        bind(".create-relations", () => this._evtCreateRelations());
 
         const tagInputNode = this._bulkTagInputNode;
         if (tagInputNode) {
@@ -321,6 +327,7 @@ class PostsPageView extends events.EventTarget {
         this._syncSafetyPanel();
         this._syncDeletePanel();
         this._syncPoolPanel();
+        this._syncRelationsPanel();
 
         if (!relevant) {
             this._resetTransientState();
@@ -748,6 +755,51 @@ class PostsPageView extends events.EventTarget {
         }
         this._leavePoolOrdering();
         this.clearSelection();
+    }
+
+    // ---- relations creation ----------------------------------------------
+
+    _syncRelationsPanel() {
+        const panelNode = this._panelNode("relations");
+        if (!panelNode) {
+            return;
+        }
+        const count = this.selectedPosts.length;
+
+        let notice = "Every selected post gets related to all the others.";
+        if (count < 2) {
+            notice = "Select at least two posts to relate.";
+        } else if (count >= POOL_SIZE_HINT) {
+            notice = `${count} posts selected - a pool may suit this set better.`;
+        }
+        panelNode.querySelector(".relations-notice").textContent = notice;
+
+        const buttonNode = panelNode.querySelector(".create-relations");
+        buttonNode.disabled = this._relationsBusy || count < 2;
+        buttonNode.textContent = this._relationsBusy
+            ? "Relating..."
+            : "Create relations";
+    }
+
+    _evtCreateRelations() {
+        const posts = this.selectedPosts;
+        if (this._relationsBusy || posts.length < 2) {
+            return;
+        }
+        this._relationsBusy = true;
+        this._syncRelationsPanel();
+        this.dispatchEvent(
+            new CustomEvent("createRelations", { detail: { posts: posts } })
+        );
+    }
+
+    // On failure the selection is kept so that the button can be retried.
+    relationsFinished(success) {
+        this._relationsBusy = false;
+        if (success) {
+            this.clearSelection();
+        }
+        this._syncRelationsPanel();
     }
 
     // ---- misc ------------------------------------------------------------

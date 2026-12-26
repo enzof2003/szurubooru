@@ -39,6 +39,11 @@ const MODES = [
         privilege: "posts:bulk-edit:delete",
     },
     { key: "pool", label: "Pool creation", privilege: "pools:create" },
+    {
+        key: "relations",
+        label: "Relations creation",
+        privilege: "posts:edit:relations",
+    },
 ];
 
 class PostListController {
@@ -352,6 +357,64 @@ class PostListController {
         );
     }
 
+    // Relates every selected post to every other one, on top of whatever
+    // relations they already have.
+    //
+    // Strictly one post at a time: saving a relation also writes its mirror
+    // image on the other post, so parallel saves within one set would race to
+    // insert the same rows. For the same reason each post is re-read right
+    // before it is saved - the saves before it have already changed it, and
+    // the relations sent replace the whole list on the server.
+    _evtCreateRelations(e) {
+        const posts = e.detail.posts;
+        const pageView = this._postsPageView;
+        const view = this._pageController.view;
+        view.clearMessages();
+
+        let changed = false;
+        const relate = (post) =>
+            post.refresh().then(() => {
+                const previous = post.relations;
+                const relatedIds = previous.map((other) => other.id);
+                const missingIds = posts
+                    .map((other) => other.id)
+                    .filter((id) => id !== post.id && !relatedIds.includes(id));
+                if (!missingIds.length) {
+                    return Promise.resolve();
+                }
+                post.relations = relatedIds.concat(missingIds);
+                return post.save().then(
+                    () => {
+                        changed = true;
+                    },
+                    (error) => {
+                        // or the next batch edit of this post would send the
+                        // rejected relations along again
+                        post.relations = previous;
+                        return Promise.reject(error);
+                    }
+                );
+            });
+
+        tasks
+            .runWithConcurrency(posts, relate, { concurrency: 1 })
+            .then((result) => {
+                const summary = tasks.summarizeErrors(result.errors);
+                if (summary) {
+                    view.showError(`Could not relate every post. ${summary}`);
+                } else if (changed) {
+                    view.showSuccess(
+                        `Related ${posts.length} posts to each other.`
+                    );
+                } else {
+                    view.showInfo(
+                        "The selected posts are already related to each other."
+                    );
+                }
+                pageView.relationsFinished(!summary);
+            });
+    }
+
     _evtViewError(e) {
         this._pageController.view.showError(e.detail.message);
     }
@@ -397,6 +460,9 @@ class PostListController {
                     ),
                     canBulkDelete: api.hasPrivilege("posts:bulk-edit:delete"),
                     canCreatePool: canCreatePool,
+                    canCreateRelations: api.hasPrivilege(
+                        "posts:edit:relations"
+                    ),
                     canSelect: this._availableModes.length > 0,
                     mode: this._mode,
                     editMode: this._editMode,
@@ -439,6 +505,9 @@ class PostListController {
                 );
                 view.addEventListener("createPool", (e) =>
                     this._evtCreatePool(e)
+                );
+                view.addEventListener("createRelations", (e) =>
+                    this._evtCreateRelations(e)
                 );
                 view.addEventListener("error", (e) => this._evtViewError(e));
                 return view;
